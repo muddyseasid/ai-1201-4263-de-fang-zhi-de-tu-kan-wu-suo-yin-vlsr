@@ -56,7 +56,23 @@ def permitted(frame, row):
 RRF_OFFSET = 10
 LEXICAL_WEIGHT = 1.3
 DOMAIN_WEIGHT = 0.65
+CLUE_WEIGHT = 0.9
 DOMAIN_LABEL = 'district_boundaries'
+CLUE_LABEL = 'district_clue'
+
+
+def normalized_tags(value):
+    return tuple(phrase(part) for part in value if isinstance(part, str) and part.strip())
+
+
+def requested_districts(frame):
+    district = frame.demand.folio_details.get('district')
+    if district is None:
+        return ()
+    if isinstance(district, str):
+        district = (district,)
+    return normalized_tags(district)
+
 
 def domain_lane(frame, inventory):
     # A shelf-mark lookup is exact and independent of whether a migration renamed the place.
@@ -64,6 +80,16 @@ def domain_lane(frame, inventory):
     if not isinstance(number, str) or not number.strip():
         return ()
     return tuple(ref for ref, entry in sorted(inventory.items()) if entry.folio_details.get('folio') == number)
+
+
+def district_lane(frame, inventory):
+    # The request's administrative clue is independent evidence: a matching jurisdiction must not
+    # be buried under a better-known page that only shares the renamed place name.
+    wanted = set(requested_districts(frame))
+    if not wanted:
+        return ()
+    return tuple(ref for ref, entry in sorted(inventory.items())
+                 if wanted & set(normalized_tags(entry.folio_details.get('districts', ()))))
 
 
 def ordered(scored):
@@ -82,7 +108,9 @@ def reciprocal(lanes):
 def augment(frame, visible):
     rank_based = tuple(item.ref for item in frame.ordered())
     policy_based = domain_lane(frame, visible)
-    fused = reciprocal(((LEXICAL_WEIGHT, rank_based), (DOMAIN_WEIGHT, policy_based)))
+    clue_based = district_lane(frame, visible)
+    fused = reciprocal(((LEXICAL_WEIGHT, rank_based), (DOMAIN_WEIGHT, policy_based), (CLUE_WEIGHT, clue_based)))
+    lane_order = (('term', rank_based), (DOMAIN_LABEL, policy_based), (CLUE_LABEL, clue_based))
     for ref, normal in fused.items():
         previous = frame.located_figures.get(ref)
         listing = visible[ref]
@@ -91,9 +119,10 @@ def augment(frame, visible):
                                      'keywords': listing.keywords, 'matched': []}
         else:
             folio_details = previous.folio_details
-        methods = tuple(method for method, ordering in (('term', rank_based), (DOMAIN_LABEL, policy_based)) if ref in ordering)
+        methods = tuple(method for method, ordering in lane_order if ref in ordering)
         frame.located_figures[ref] = CatalogueFigure(ref, listing.label, listing.group, folio_details | {'recall': methods}).vote('rank_fusion', normal * RRF_OFFSET)
-    frame.shelf_trace['recall'] = {'terms': len(rank_based), DOMAIN_LABEL: len(policy_based)}
+    frame.shelf_trace['recall'] = {'terms': len(rank_based), DOMAIN_LABEL: len(policy_based),
+                                   CLUE_LABEL: len(clue_based)}
 
 
 def check_folio_ratio(record, target):

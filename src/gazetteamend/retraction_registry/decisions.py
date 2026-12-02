@@ -15,11 +15,19 @@ def evaluate_restrictions(frame, policies):
                                                  -p.starts, p.ref))
         if decision.values['mode'] == 'deny':
             frame.reject(reference, 'folio_retracted')
+            # A withdrawn errata card no longer establishes custody: the attribution it backed
+            # is invalidated alongside the card (or its whole version group).
+            frame.shelf_trace.setdefault('invalidated_attributions', []).append(
+                {'ref': reference, 'notice': decision.ref, 'target': decision.values['target'],
+                 'why': decision.values['why']})
             frame.shelf_trace.setdefault('operational_reasons', []).append(decision.values['why'])
         else:
             frame.located_figures[reference] = candidate.vote('shelf_released', decision.weight, release_notice=decision.ref)
     if 'operational_reasons' in frame.shelf_trace:
         frame.shelf_trace['operational_reasons'] = sorted(set(frame.shelf_trace['operational_reasons']))
+    if 'invalidated_attributions' in frame.shelf_trace:
+        deduped = {item['ref']: item for item in frame.shelf_trace['invalidated_attributions']}
+        frame.shelf_trace['invalidated_attributions'] = [deduped[ref] for ref in sorted(deduped)]
 
 
 

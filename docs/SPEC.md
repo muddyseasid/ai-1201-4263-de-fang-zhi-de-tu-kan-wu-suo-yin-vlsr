@@ -8,6 +8,8 @@
 - `POST /api/releases` 接受 `command`、`expected`、`reason`、按模块传递的 `operations`、`withdrawals` 或独立 `restore`。每项变更全量替换同键记录，`{"ref":"物料标识","delete":true}` 删除原记录。相同命令重试返回原回执；以同一标识提交不同内容返回 409。
 - `GET /api/status` 返回已提交的版本号、当前模块摘要和最近 15 次发布。每条查询也记录版本、请求者和结果数量。有效期及窗口为 `[starts, ends)`，时间字段按 UTC 秒处理，样本用独立重放时钟。
 - 结果信用度与候选筛选属于业务规则。主要文本通道以标题、别名和原文的命中权重结合当前可见集合的逆文档频率打分；另一条按业务字段独立召回。秩融合对每路第 r 位累加 `权重 / (常数 + r)`，同分按记录号。窗口、权限、禁用和版本条件仍能淘汰命中项。
+- 归属确认与独立线索：除书号（`folio_hint` 通道）外，请求里的 `district` 作为独立的行政区线索再开一条召回通道并参与秩融合，使被独立线索印证的图页排在仅同名的热门图页之前；同名旧地只有在归属确认后才输出在架链接。当同名候选仍指向两处及以上不同地点、且现有线索无法区分时，`context.decision` 返回 `locate-folio_pending_review`，`result` 置空、暂停发布，并在 `context.pending_review` 给出待核地点与已用线索。
+- 撤回失效：撤回登记（`retraction_registry` 的 deny，或发布级 `withdrawals`）一旦生效，被撤回图签及其版本组不能再出现在任何召回通道；由该图签认定的归属同步失效，登记在 `context.invalidated_attributions`。撤回记录到期或删除后，屏蔽与归属失效同时解除。
 
 ## 发布表字段
 

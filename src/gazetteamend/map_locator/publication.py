@@ -2,8 +2,76 @@ from collections import Counter, defaultdict
 from heapq import heappop, heappush
 from .contracts import outlet
 
+PENDING_DECISION = 'locate-folio_pending_review'
+HOLD_REASON = 'attribution_pending_review'
+
+
+def place_identity(entry):
+    details = entry.folio_details
+    return details.get('location_code') or '|'.join(sorted(details.get('districts', ()))) or entry.group
+
+
+def independent_clues(frame):
+    clues = {}
+    hint = frame.demand.folio_details.get('folio_hint')
+    if isinstance(hint, str) and hint.strip():
+        clues['folio_hint'] = hint.strip()
+    district = frame.demand.folio_details.get('district')
+    if isinstance(district, str) and district.strip():
+        clues['district'] = district.strip()
+    elif isinstance(district, (list, tuple)) and district:
+        clues['district'] = tuple(sorted(district))
+    return clues
+
+
+def clue_corroborates(frame, entry):
+    details = entry.folio_details
+    hint = frame.demand.folio_details.get('folio_hint')
+    if isinstance(hint, str) and hint.strip() and details.get('folio') == hint.strip():
+        return True
+    district = frame.demand.folio_details.get('district')
+    if district is not None:
+        wanted = (district,) if isinstance(district, str) else district
+        wanted = {item.strip() for item in wanted if isinstance(item, str) and item.strip()}
+        if wanted and wanted & set(details.get('districts', ())):
+            return True
+    return False
+
+
+def unresolved_places(frame):
+    identities = defaultdict(list)
+    for entry in frame.located_figures.values():
+        identities[place_identity(entry)].append(entry)
+    if len(identities) < 2:
+        return ()
+    clues = independent_clues(frame)
+    if not clues:
+        return tuple(sorted(identities))
+    # Independent evidence that corroborates at least one surviving place lets the desk confirm
+    # custody and publish. A hold is required only when none of the distinct places is backed by
+    # the request's own clues, so the available evidence cannot tell which place is meant.
+    corroborated = {place_identity(entry) for entry in frame.located_figures.values()
+                    if clue_corroborates(frame, entry)}
+    if corroborated:
+        return ()
+    return tuple(sorted(identities))
+
+
+def hold_for_review(frame, control, places):
+    for entry in tuple(frame.located_figures.values()):
+        frame.reject(entry.ref, HOLD_REASON)
+    frame.shelf_links = []
+    frame.shelf_trace['decision'] = PENDING_DECISION
+    frame.shelf_trace['publication'] = control.ref
+    frame.shelf_trace['pending_review'] = {'places': list(places), 'clues': sorted(independent_clues(frame))}
+
+
 def select_representatives(frame, versions):
     control = outlet(frame,versions)
+    ambiguous = unresolved_places(frame)
+    if ambiguous:
+        hold_for_review(frame, control, ambiguous)
+        return
     is_mandatory = control.fields.get('mandatory_group')
     priority = []
     for alternative in tuple(frame.located_figures.values()):
